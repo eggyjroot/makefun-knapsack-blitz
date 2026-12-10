@@ -9,33 +9,30 @@ def _cap(ws,vs,W,ub):
   r=(1<<((W+1)*B))//((1<<B)-1)
   c=(r,r<<(B-1),(1<<((W+1)*B))-1,{},{})
   if len(_cc)<4096:_cc[ck]=c
- r,H,kp,wc,ac=c;wg=wc.get;ag=ac.get;Bm=B-1;dp=0
+ r,H,kp,wc,ac=c;g=ac.get;Bm=B-1;dp=0;sm=(W+1)*B<=8192
  for w,v in zip(ws,vs):
-  if v<1073741824:
-   k=(w<<30)|v;e=ag(k)
-   if e is None:
-    m2=wg(w)
-    if m2 is None:
-     sh=w*B;m2=(sh,kp^((1<<sh)-1));wc[w]=m2
-    sh,mp=m2;e=(sh,(v*r)&mp);ac[k]=e
-   sh,ad=e
-  else:
-   sh=w*B;ad=(v*r)&(kp^((1<<sh)-1))
-  cd=(dp<<sh)+ad;m=(cd+H-dp)&H;dp^=(dp^cd)&(m-(m>>Bm))
+  k=(w<<64)|v if v<18446744073709551616 else (w,v)
+  e=g(k)
+  if e is None:
+   sh=w*B
+   if sm:e=(sh,(v*r)&(kp^((1<<sh)-1)))
+   else:
+    m2=wc.get(w)
+    if m2 is None:m2=kp^((1<<sh)-1);wc[w]=m2
+    e=(sh,(v*r)&m2)
+   ac[k]=e
+  sh,ad=e;cd=(dp<<sh)+ad;m=(cd+H-dp)&H;dp^=(dp^cd)&(m-(m>>Bm))
  return (dp>>(W*B))&((1<<B)-1)
 swar_cap=_cap
 _MITM_SRC="""
-from _bisect import bisect_right as _br
 def _frontier(ws,vs,W,VB):
  mask=(1<<VB)-1;lim=(W+1)<<VB;subs=[0]
  for w,v in zip(ws,vs):
   d=(w<<VB)|v
   subs+=[s+d for s in subs]
   subs.sort()
-  lo=_br(subs,lim-1)
-  if lo<len(subs):del subs[lo:]
   mx=-1
-  subs=[x for x in subs if (v2:=x&mask)>mx and (mx:=v2) is not None]
+  subs=[x for x in subs if x<lim and (v2:=x&mask)>mx and (mx:=v2) is not None]
  return subs
 def _mitm(ws,vs,W):
  n=len(ws);sv=sum(vs);VB=sv.bit_length();mask=(1<<VB)-1
@@ -54,53 +51,32 @@ def _mitm(ws,vs,W):
  return best
 """
 _mitm=None
-def _get_mitm():
- global _mitm
- if _mitm is None:
-  g={}
-  exec(compile(_MITM_SRC,'mitm','exec'),g)
-  _mitm=g['_mitm']
- return _mitm
 _tier=None
 def solve_case(ws,vs,W):
  n=len(ws)
  if n<=48:
-  base=0;fw=[];fv=[];sw=0;sv=0
-  for w,v in zip(ws,vs):
-   if w==0:
-    if v>0:base+=v
-   elif w<=W and v>0:
-    fw.append(w);fv.append(v);sw+=w;sv+=v
-  if not fw:return base
-  if sw<=W:return base+sv
+  base=0;fw=None
+  if ws and min(ws)>0 and min(vs)>0:
+   sw=sum(ws);sv=sum(vs)
+   if sw<=W:return sv
+   if max(ws)<=W:fw=ws;fv=vs
+  if fw is None:
+   fw=[];fv=[];sw=0;sv=0
+   for w,v in zip(ws,vs):
+    if w==0:
+     if v>0:base+=v
+    elif w<=W and v>0:fw.append(w);fv.append(v);sw+=w;sv+=v
+   if not fw:return base
+   if sw<=W:return base+sv
  elif min(ws)>0:
   base=0;sw=sum(ws)
-  if sw<=W:return sum(vs)
-  mnv=min(vs)
-  if mnv>=0 and max(ws)<=W:
-   fw=ws;fv=vs;sv=sum(vs)
-  elif mnv>=0:
-   sn=200 if n>200 else n
-   frac=sum(1 for w in ws[:sn] if w<=W)/sn
-   if frac>0.4:
-    from itertools import compress
-    keep=list(map(W.__ge__,ws))
-    fw=list(compress(ws,keep));fv=list(compress(vs,keep))
-    if fv and min(fv)==0:
-     keep=list(map((0).__lt__,fv))
-     fw=list(compress(fw,keep));fv=list(compress(fv,keep))
-   else:
-    pr=[(w,v) for w,v in zip(ws,vs) if w<=W and v>0]
-    fw=[w for w,v in pr];fv=[v for w,v in pr]
-   if not fw:return 0
-   sv=sum(fv);sw=sum(fw)
-   if sw<=W:return sv
+  if sw<=W:return sum(vs) if min(vs)>=0 else sum(v for v in vs if v>0)
+  if max(ws)<=W and min(vs)>=0:fw=ws;fv=vs;sv=sum(vs)
   else:
-   fw=[];fv=[]
+   fw=[];fv=[];sw=0;sv=0
    for w,v in zip(ws,vs):
-    if w<=W and v>0:fw.append(w);fv.append(v)
+    if w<=W and v>0:fw.append(w);fv.append(v);sw+=w;sv+=v
    if not fw:return 0
-   sv=sum(fv);sw=sum(fw)
    if sw<=W:return sv
  else:
   base=0;fw=[];fv=[]
@@ -112,12 +88,16 @@ def solve_case(ws,vs,W):
   sv=sum(fv);sw=sum(fw)
   if sw<=W:return base+sv
  B=sv.bit_length()+1
- if len(fw)*(((W+1)*B+29)//30)<=4000:return base+_cap(fw,fv,W,sv)
- if len(fw)<=10:
+ m=len(fw)
+ if m*(W+1)*B<=(3600000 if m<=30 else 120000):return base+_cap(fw,fv,W,sv)
+ if m<=10:
   subs=[(0,0)]
   for w,v in zip(fw,fv):subs+=[(x+w,y+v) for x,y in subs if x+w<=W]
   return base+max(y for x,y in subs)
- if len(fw)<=22:return base+_get_mitm()(fw,fv,W)
+ if m<=30:
+  global _mitm
+  if _mitm is None:exec(compile(_MITM_SRC,'mitm','exec'),globals())
+  return base+_mitm(fw,fv,W)
  global _tier
  if _tier is None:
   d=__file__.rsplit('/',1)[0] if '/' in __file__ else '.'
