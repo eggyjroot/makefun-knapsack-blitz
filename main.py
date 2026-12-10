@@ -10,7 +10,7 @@ def _cap(ws,vs,W,ub):
   if len(_cc)<4096:_cc[(W,B)]=c
  r,H,kp,ac=c;g=ac.get;Bm=B-1;dp=0
  for w,v in zip(ws,vs):
-  k=(w<<64)|v if v<18446744073709551616 else (w,v)
+  k=(w<<64)|v
   e=g(k)
   if e is None:
    sh=w*B;e=(sh,(v*r)&(kp^((1<<sh)-1)));ac[k]=e
@@ -58,13 +58,7 @@ def solve_case(ws,vs,W):
  if _tier is None:
   d=__file__.rsplit('/',1)[0] if '/' in __file__ else '.'
   g={'__file__':d+'/tier.py'}
-  try:
-   import marshal,importlib.util
-   b=open(d+'/tier.pyc','rb').read()
-   if b[:4]!=importlib.util.MAGIC_NUMBER:raise ValueError
-   exec(marshal.loads(b[16:]),g)
-  except Exception:
-   exec(compile(open(d+'/tier.py','rb').read(),'tier','exec'),g)
+  exec(compile(open(d+'/tier.py','rb').read(),'tier','exec'),g)
   _tier=g
  return base+_tier['solve_tier'](fw,fv,W,sw,_cap,sv)
 def main():

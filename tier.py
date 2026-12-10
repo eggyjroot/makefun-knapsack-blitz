@@ -7,17 +7,10 @@ def _load2():
         g = {}
         d = __file__.rsplit('/', 1)[0] if '/' in __file__ else '.'
         try:
-            import marshal, importlib.util
-            b = open(d + '/tier2.pyc', 'rb').read()
-            if b[:4] != importlib.util.MAGIC_NUMBER:
-                raise ValueError
-            exec(marshal.loads(b[16:]), g)
-        except Exception:
-            try:
-                exec(compile(open(d + '/tier2.py', 'rb').read(), 'tier2', 'exec'), g)
-            except OSError:
-                import tier2 as m
-                g = vars(m)
+            exec(compile(open(d + '/tier2.py', 'rb').read(), 'tier2', 'exec'), g)
+        except OSError:
+            import tier2 as m
+            g = vars(m)
         _t2 = g
     return _t2
 
@@ -34,7 +27,6 @@ def _mitm(*a):
     return _load2()['_mitm'](*a)
 
 
-from _bisect import bisect_left as _bl
 
 
 def _core(ws, vs, W, cap):
@@ -124,63 +116,7 @@ def _core(ws, vs, W, cap):
         if not swapped and len(cws) * limbs > 60000:
             swapped = True
             lb0 = lb
-            need = wb - slack
-            if need > 0:
-                dv = 0
-                dw = 0
-                k = b - 1
-                while k >= 0 and dw < need:
-                    dw += sw[k]
-                    dv += sv[k]
-                    k -= 1
-                if dw >= need:
-                    cand = bv - dv + vb
-                    rem2 = W - (bw - dw + wb)
-                    kk = b + 1
-                    while kk < n:
-                        if sw[kk] <= rem2:
-                            rem2 -= sw[kk]
-                            cand += sv[kk]
-                        kk += 1
-                    if cand > lb:
-                        lb = cand
-            lo_i = b - 32 if b > 32 else 0
-            hi_j = b + 32 if b + 32 < n else n
-            for _ in range(6):
-                tks = sorted((sw[k], k) for k in range(lo_i, hi_j) if taken[k])
-                if not tks:
-                    break
-                tw = [x[0] for x in tks]
-                suf = [0] * (len(tks) + 1)
-                best_i = -1
-                for x in range(len(tks) - 1, -1, -1):
-                    k = tks[x][1]
-                    if best_i < 0 or sv[k] < sv[best_i]:
-                        best_i = k
-                    suf[x] = best_i
-                bg = 0
-                bj = -1
-                bi = -1
-                for j in range(lo_i, hi_j):
-                    if taken[j]:
-                        continue
-                    x = _bl(tw, sw[j] - rem)
-                    if x >= len(tks):
-                        continue
-                    i = suf[x]
-                    gain = sv[j] - sv[i]
-                    if gain > bg:
-                        bg = gain
-                        bj = j
-                        bi = i
-                if bj < 0:
-                    break
-                taken[bi] = 0
-                taken[bj] = 1
-                rem -= sw[bj] - sw[bi]
-                gv += bg
-            if gv > lb:
-                lb = gv
+            lb = _load2()['_swap_lb'](sw, sv, b, bw, bv, wb, vb, slack, W, n, taken, rem, gv, lb)
             if lb > lb0:
                 continue
         if rnd == 0 and len(cws) * limbs > 300000:
@@ -217,42 +153,9 @@ def _core(ws, vs, W, cap):
 def solve_tier(ws, vs, W, sumw, cap, sumv):
     n = len(ws)
     if W <= 8000000 and vs == ws:
-        bits = 1
-        mask = (1 << (W + 1)) - 1
-        for w in ws:
-            bits = (bits | (bits << w)) & mask
-        return bits.bit_length() - 1
+        return _load2()['_subset'](ws, W)
     if W <= 160:
-        if n > 400:
-            from heapq import heapify, heapreplace
-            buckets = [[] for _ in range(W + 1)]
-            thr = [0] * (W + 1)
-            ks = [0] * (W + 1)
-            seen = []
-            for w, v in zip(ws, vs):
-                if v <= thr[w]:
-                    continue
-                b = buckets[w]
-                lb_ = len(b)
-                if lb_ == 0:
-                    ks[w] = W // w
-                    seen.append(w)
-                if lb_ < ks[w]:
-                    b.append(v)
-                    if lb_ + 1 == ks[w]:
-                        heapify(b)
-                        thr[w] = b[0]
-                else:
-                    heapreplace(b, v)
-                    thr[w] = b[0]
-            bws = []
-            bvs = []
-            for w in seen:
-                b = buckets[w]
-                bws += [w] * len(b)
-                bvs += b
-            return cap(bws, bvs, W, sum(bvs))
-        return cap(ws, vs, W, sumv)
+        return _load2()['_smallW'](ws, vs, W, sumv, cap)
     if n <= 3000:
         r = _core(ws, vs, W, cap)
         if r is not None:
