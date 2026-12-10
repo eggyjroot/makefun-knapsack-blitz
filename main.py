@@ -10,7 +10,7 @@ def _cap(ws,vs,W,ub):
   if len(_cc)<4096:_cc[(W,B)]=c
  r,H,kp,ac=c;g=ac.get;Bm=B-1;dp=0
  for w,v in zip(ws,vs):
-  k=(w<<64)|v
+  k=(w<<64)|v if v<18446744073709551616 else (w,v)
   e=g(k)
   if e is None:
    sh=w*B;e=(sh,(v*r)&(kp^((1<<sh)-1)));ac[k]=e
