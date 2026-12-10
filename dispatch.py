@@ -1,32 +1,16 @@
-"""SWAR/MITM dispatch model (v8).
-
-Imported lazily by solver.py only on dispatch/expanding-eligible
-cores, so its compile cost is paid only on those test processes.
-
-MITM cost is predicted from per-half Pareto-frontier sizes: a
-subset-sum distinct-weight estimate, deviation statistics, hard
-bounds (capacity/gcd, value/gcd, distinct-pair product), correlation
-and density spread feed a fitted log-frontier model; frontier work
-follows a saturation growth curve. SWAR cost is a refit per-limb
-model including cold-cache setup. Confident predictions go direct;
-the uncertain band races a time-bounded MITM (B half first, abort
-budget, F_B-informed continue decision). Fitted on 406 measured
-cores; parameters chosen by interleaved solve-level A/B on a
-held-out seed plus class-grouped CV (REPORT-V8-DISPATCH.md).
-"""
 from bisect import bisect_right as _br
 from itertools import accumulate as _acc
 from math import erf, exp, gcd, log, log2, sqrt
 from time import process_time
 
-_LO = 0.5       # mu < LO*su -> MITM direct
-_HI = 1.12      # mu > HI*su -> SWAR direct; between: bounded race
-_BETA = 0.35    # B-phase budget cap as fraction of predicted SWAR
-_MUF = 0.6      # B-phase budget also <= MUF * predicted MITM
-_GAMMA = 0.95   # continue if predicted total MITM <= gamma * SWAR
-_FLOOR = 400.0  # dispatch only when predicted SWAR >= floor (us)
+_LO = 0.5                                  
+_HI = 1.12                                                        
+_BETA = 0.35                                                      
+_MUF = 0.6                                                   
+_GAMMA = 0.95                                                     
+_FLOOR = 400.0                                                   
 _CNMAX = 64
-_BF = 0.677     # us per A-frontier point (combine)
+_BF = 0.677                                        
 _CW = 18.8
 _HF = (-2.166, 2.91, 0.5, 0.166, -0.058, 0.748, -0.672, 1.622, 1.075,
        0.156, 0.177, -0.12, 2.022, -0.939, -1.889, 5.513, -5.73, 0.764,
@@ -69,8 +53,8 @@ def _half_f(ws, vs, cap0, wb_, vb_):
     rng_w = cap0 / g + 1 if g else h2
     distinct = min(rng_w * (1 - exp(-h2 * pfit / rng_w)) if rng_w > 0 else h2 * pfit, prodp, h2)
     if sabs == 0:
-        # All densities exactly equal (subset-sum up to scale): every
-        # distinct subset weight is Pareto-optimal.
+                                                                     
+                                                   
         return distinct if distinct < hard else hard
     ld = log(distinct) if distinct > 1 else 0.0
     lh_ = log(hard) if hard > 1 else 0.0
@@ -125,7 +109,7 @@ def predict(cws, cvs, cap0, cpw):
         bj = cn - 1
     wb_, vb_ = cws[bj], cvs[bj]
     order = sorted(range(cn), key=cws.__getitem__, reverse=True)
-    # Core is density-sorted: density range from the ends.
+                                                          
     if cvs[0] * cws[-1] * 2 < cvs[-1] * cws[0] * 3:
         h = cn // 2
         ia = order[:h]; ib = order[h:]
@@ -230,5 +214,3 @@ def choose(cws, cvs, cap0, csumv, su, cpw):
     if mu <= _HI * su:
         return _race(cap0, csumv, su, mu, FA, FB, hA, a_eff, halves)
     return None
-
-

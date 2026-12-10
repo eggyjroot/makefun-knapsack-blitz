@@ -1,16 +1,10 @@
-"""Core solver: density sort, Martello-Toth fixing, U2, dispatch.
-
-Split out of solver.py (v7): solve_big lives in big.py so large
-inputs that filter/reduce to a trivial case skip this module, and
-the expanding-core stage lives in expanding.py behind its pre-gate.
-Fixing, the U2 bound and the SWAR/MITM dispatch stay together here
-because core-solve test classes need all three; splitting them
-further costs more in per-module import overhead than it saves in
-compile time on those classes (measured, see REPORT-V8-COMPILE).
-"""
 from bisect import bisect_right
 
 from swar import _cap_cache, swar_cap
+
+
+def _limbs(n, B):
+    return ((n + 1) * B + 29) // 30
 
 
 def _density_sorted(ws, vs):
@@ -30,8 +24,8 @@ def _density_sorted(ws, vs):
             else:
                 w1, v1 = w2, v2
     if changed:
-        # Exact density sort fallback (rare: float sort + correction
-        # passes almost always settle the order first).
+                                                                    
+                                                       
         from fractions import Fraction
         items.sort(key=lambda it: Fraction(it[1], it[0]), reverse=True)
     return items
@@ -108,7 +102,7 @@ def _fix_core(ws, vs, W):
     ls_ran = False
     if len(cws) > 42 and n <= 3000:
         cap0_ls = W - fixed_w
-        limbs_ls = ((cap0_ls + 1) * (UB.bit_length() + 1) + 29) // 30
+        limbs_ls = _limbs(cap0_ls, UB.bit_length() + 1)
         if len(cws) * limbs_ls > 150000:
             from ls import improve_lb_prepared
             val = improve_lb_prepared(items, W, cap_g, val_g, UB)
@@ -118,17 +112,23 @@ def _fix_core(ws, vs, W):
                 if LB >= UB:
                     return (LB, None, None, None, None)
                 fixed_w, fixed_v, cws, cvs, npre = _fix(LB)
-    # Expanding core (Pisinger): solve a tight sub-core exactly with
-    # SWAR to raise LB, then re-fix. The stage (cost model + tight
-    # solve) lives in expanding.py, imported only when this cheap
-    # pre-gate passes; the module applies the v7 cost gates itself.
+                                                                    
+                                                                  
+                                                                 
+                                                                   
     cn_g = len(cws)
     if cn_g >= 16 and UB - LB >= 16 and not ls_ran:
         cap_g0 = W - fixed_w
-        lw_g = ((cap_g0 + 1) * (UB.bit_length() + 1) + 29) // 30
-        lv_g = ((sum(cvs) + 1) * ((cap_g0 + 1 + max(cws)).bit_length() + 1) + 29) // 30
+        lw_g = _limbs(cap_g0, UB.bit_length() + 1)
+        lv_g = _limbs(sum(cvs), (cap_g0 + 1 + max(cws)).bit_length() + 1)
         su_g = cn_g * (0.0095 * (lw_g if lw_g < lv_g else lv_g) + 0.9)
-        if su_g > 4000.0 and 0.1 * n < 0.18 * su_g:
+                                                                   
+                                                                 
+                                                 
+        mitm_class = cn_g <= 34 and 20 + 0.2 * min(
+            1 << (cn_g // 2), 2 * (cap_g0 + 1)) < (
+            cn_g * (0.022 * (lw_g if lw_g < lv_g else lv_g) + 0.3) + 8) * 0.55
+        if su_g > 4000.0 and 0.1 * n < 0.18 * su_g and not mitm_class:
             from expanding import expand_core
             done, LB, fixed_w, fixed_v, cws, cvs, npre = expand_core(
                 _fix, LB, UB, UBf_num, wb_, W, n,
@@ -137,10 +137,10 @@ def _fix_core(ws, vs, W):
                 return (LB, None, None, None, None)
     cap0 = W - fixed_w
     if len(cws) > 42:
-        # Probe gate replicated here so probe.py is only compiled
-        # when probing will actually run.
+                                                                 
+                                         
         ub_c = _lp_ub_sorted(cws, cvs, cap0)
-        limbs_w = ((cap0 + 1) * (ub_c.bit_length() + 1) + 29) // 30
+        limbs_w = _limbs(cap0, ub_c.bit_length() + 1)
         if len(cws) * limbs_w > 120000 and (ls_ran or (UB - LB) * 20 <= UB):
             from probe import probe_fix
             fixed_w, cap0, cws, cvs, add_v = probe_fix(
@@ -158,8 +158,8 @@ def _fix_core(ws, vs, W):
     return (fixed_v, cap0, cws, cvs, lb_core)
 
 def _u2_bound(cws, cvs, cap0, cpw=None, cpv=None):
-    # Martello-Toth U2: the break item is wholly in or wholly out;
-    # each side filled fractionally. Dominates the LP bound.
+                                                                  
+                                                            
     from bisect import bisect_right as _br
     from itertools import accumulate as _acc
     if cpw is None:
@@ -185,8 +185,8 @@ def _u2_bound(cws, cvs, cap0, cpw=None, cpv=None):
     if cws[j] <= rem:
         b_take = base + cvs[j] + _frac(j + 1, rem - cws[j])
     else:
-        # Taking the break item frees room by dropping the least
-        # dense taken items (fractionally, from the prefix tail).
+                                                                
+                                                                 
         need = cws[j] - rem
         loss = 0
         i = j - 1
@@ -221,42 +221,64 @@ def _solve_core(cws, cvs, cap0, lb_core):
     if ub <= lb_core:
         return lb_core
     Bw = ub.bit_length() + 1
-    limbsW = ((cap0 + 1) * Bw + 29) // 30
+    limbsW = _limbs(cap0, Bw)
     Bv = (cap0 + 1 + max(cws)).bit_length() + 1
-    limbsV = ((csumv + 1) * Bv + 29) // 30
+    limbsV = _limbs(csumv, Bv)
     costW = cn * limbsW
     costV = cn * limbsV
     if cn <= 64:
-        # v8 dispatch (dispatch.py, compiled only on eligible cores):
-        # refit SWAR cost incl. cold-cache setup vs MITM cost from
-        # per-half frontier prediction; direct or bounded race.
-        if costW <= costV:
-            su = 0.00948 * cn * limbsW + 0.922 * cn + 0.93
-            if (cap0, Bw) not in _cap_cache:
-                su += 0.0369 * limbsW + 39.0
-        else:
-            su = 0.00924 * cn * limbsV + 0.589 * cn + 5.09
-            su += 0.5 * (0.0552 * limbsV + 35.0)
-        # Cheap v7-model pre-gate: confident MITM goes direct and
-        # cheap cores go SWAR, so dispatch.py (compile ~2.5 ms) is
-        # only imported where its frontier model can pay.
         swar_us7 = cn * (0.022 * min(limbsW, limbsV) + 0.3) + 8
         mitm_us7 = 20 + 0.2 * min(1 << (cn // 2), 2 * (cap0 + 1))
         if cn <= 34 and swar_us7 >= 40 and mitm_us7 < swar_us7 * 0.55:
             from mitm import mitm
             r = mitm(cws, cvs, cap0, csumv)
             return r if r >= lb_core else lb_core
+        # Inline su (v9 model): dispatch.py is imported only when
+        # su >= 2500, so cores below the band never pay its compile.
+        if limbsW <= limbsV:
+            su = 0.00948 * cn * limbsW + 0.922 * cn + 0.93
+            if (cap0, Bw) not in _cap_cache:
+                su += 0.0369 * limbsW + 39.0
+        else:
+            su = 0.00924 * cn * limbsV + 0.589 * cn + 5.09
+            su += 0.5 * (0.0552 * limbsV + 35.0)
         if su >= 2500.0:
             from dispatch import choose
             r = choose(cws, cvs, cap0, csumv, su, cpw)
             if r is not None:
                 return r if r >= lb_core else lb_core
-    if min(limbsW, limbsV) > 2000000 and cn <= 64:
-        # Kit bounds keep limbs small; this guards off-bound inputs
-        # from a SWAR allocation blow-up.
-        from mitm import mitm
-        r = mitm(cws, cvs, cap0, csumv)
-        return r if r >= lb_core else lb_core
+    if min(limbsW, limbsV) > 2000000:
+                                                             
+                                                             
+                                                               
+                                                               
+                                                                 
+        if cn <= 64:
+            from mitm import mitm
+            r = mitm(cws, cvs, cap0, csumv)
+            return r if r >= lb_core else lb_core
+        if cn * min(limbsW, limbsV) > 300000000:
+                                                              
+                                                             
+                                                          
+                                                         
+            from safecore import solve_safe
+            return solve_safe(cws, cvs, cap0, lb_core)
+                                                                   
+                                                                  
+                                                             
+                                                       
+    if max(cws) > cap0:
+        sel = [(w, v) for w, v in zip(cws, cvs) if w <= cap0]
+        cws = [w for w, v in sel]
+        cvs = [v for w, v in sel]
+        cn = len(cws)
+        if cn == 0:
+            return lb_core
+        csumw = sum(cws)
+        csumv = sum(cvs)
+        if csumw <= cap0:
+            return csumv if csumv >= lb_core else lb_core
     if cn >= 64:
         from bundles import _bundles
         bws, bvs = _bundles(cws, cvs, cap0)

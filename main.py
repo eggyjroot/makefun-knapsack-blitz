@@ -1,9 +1,3 @@
-"""0/1 Knapsack Blitz exact hybrid solver (v8 compile split).
-
-Small cases are solved here with SWAR packed DP; larger cases delegate
-to big.py, which imports the core module lazily per case
-class so each test process only compiles the code it actually runs.
-"""
 import gc
 import os
 import sys
@@ -16,43 +10,32 @@ from swar import swar_cap
 def solve_case(ws, vs, W):
     if not ws:
         return 0
-    sumw0 = sum(ws)
-    if sumw0 <= W:
+    sumw = sum(ws)
+    if sumw <= W:
         return sum(vs)
-    n0 = len(ws)
-    if n0 >= 24:
+    if len(ws) >= 24:
         from big import solve_big
-        return solve_big(ws, vs, W, sumw0)
-    if max(ws) > W or min(ws) == 0 or min(vs) == 0:
-        base = 0
-        fws = []
-        fvs = []
-        fwa = fws.append
-        fva = fvs.append
-        for w, v in zip(ws, vs):
-            if v > 0 and w <= W:
-                if w == 0:
-                    base += v
-                else:
-                    fwa(w)
-                    fva(v)
-        if not fws:
-            return base
-        ws, vs = fws, fvs
-        sumw0 = sum(ws)
-        if sumw0 <= W:
-            return base + sum(vs)
-        n0 = len(ws)
-    else:
-        base = 0
+        return solve_big(ws, vs, W, sumw)
     sumv = sum(vs)
-    if W <= 1024:
-        if sumv * 4 < W:
-            from swarval import swar_val
-            return base + swar_val(ws, vs, W, sumv, sumw0)
-        return base + swar_cap(ws, vs, W, sumv)
-    from mitm import solve_small_wide
-    return base + solve_small_wide(ws, vs, W, sumv, sumw0)
+    if sumv == 0:
+        return 0
+    if W > 1024:
+        from mitm import solve_small_wide
+        return solve_small_wide(ws, vs, W, sumv, sumw)
+    if max(ws) > W:
+        sel = [(w, v) for w, v in zip(ws, vs) if w <= W]
+        if not sel:
+            return 0
+        ws = [w for w, v in sel]
+        vs = [v for w, v in sel]
+        sumw = sum(ws)
+        if sumw <= W:
+            return sum(vs)
+        sumv = sum(vs)
+    if sumv * 4 < W:
+        from swarval import swar_val
+        return swar_val(ws, vs, W, sumv, sumw)
+    return swar_cap(ws, vs, W, sumv)
 
 
 def main():
@@ -93,26 +76,6 @@ def main():
             f.write(out)
     else:
         sys.stdout.write(out)
-
-
-_LAZY = {
-    "mitm": "mitm", "_frontier": "mitm", "_estf": "mitm",
-    "_fix_core": "core", "_solve_core": "core",
-    "_density_sorted": "core", "_lp_ub_sorted": "core",
-    "_u2_bound": "core",
-    "_bundles": "bundles", "_reduce": "reduce",
-    "solve_big": "big",
-    "_cap_cache": "swar", "_val_cache": "swarval",
-    "swar_val": "swarval",
-}
-
-
-def __getattr__(name):
-    mod_name = _LAZY.get(name)
-    if mod_name is None:
-        raise AttributeError(name)
-    import importlib
-    return getattr(importlib.import_module(mod_name), name)
 
 
 if __name__ == "__main__":

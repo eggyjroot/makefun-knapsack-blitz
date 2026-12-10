@@ -1,4 +1,3 @@
-"""Meet-in-the-middle solver with Pareto frontier pruning."""
 from bisect import bisect_right
 
 
@@ -33,18 +32,16 @@ def mitm(ws, vs, W, totalv):
     order = sorted(range(n), key=ws.__getitem__, reverse=True)
     rs = [v / w if w else 1e308 for w, v in zip(ws, vs)]
     if max(rs) < min(rs) * 1.5:
-        # Uniform density: contiguous halves by weight keep both
-        # frontiers small (heavy half is cut by capacity early).
         h = n // 2
-        Aw = [ws[i] for i in order[:h]]
-        Av = [vs[i] for i in order[:h]]
-        Bw = [ws[i] for i in order[h:]]
-        Bv = [vs[i] for i in order[h:]]
+        ia = order[:h]
+        ib = order[h:]
     else:
-        Aw = [ws[i] for i in order[0::2]]
-        Av = [vs[i] for i in order[0::2]]
-        Bw = [ws[i] for i in order[1::2]]
-        Bv = [vs[i] for i in order[1::2]]
+        ia = order[0::2]
+        ib = order[1::2]
+    Aw = [ws[i] for i in ia]
+    Av = [vs[i] for i in ia]
+    Bw = [ws[i] for i in ib]
+    Bv = [vs[i] for i in ib]
     B = _frontier(Bw, Bv, W, VB)
     bw = [s >> VB for s in B]
     bv = [s & mask for s in B]
@@ -61,33 +58,37 @@ def mitm(ws, vs, W, totalv):
     return best
 
 
-def _estf(ws, capb, valb):
-    estF = min(1 << (len(ws) // 2), capb, valb)
-    prod = 1
-    from collections import Counter
-    for c in Counter(ws).values():
-        prod *= c + 1
-        if prod >= estF:
-            return estF
-    return prod
-
-
 def solve_small_wide(ws, vs, W, sumv, sumw0):
-    # Small n (<24) with W > 1024: MITM when the frontier estimate
-    # beats SWAR, else SWAR cap/val by limb cost. Kept in this module:
-    # splitting it into its own module measured slower on wide->MITM
-    # classes (extra import machinery outweighed the compile saving
-    # on dispatch classes; see REPORT-V8-COMPILE).
     from swar import swar_cap
+    if max(ws) > W:
+        sel = [(w, v) for w, v in zip(ws, vs) if w <= W]
+        if not sel:
+            return 0
+        ws = [w for w, v in sel]
+        vs = [v for w, v in sel]
+        sumv = sum(vs)
+        sumw0 = sum(ws)
+        if sumw0 <= W:
+            return sumv
     n0 = len(ws)
     Bw = sumv.bit_length() + 1
     limbsW = ((W + 1) * Bw + 29) // 30
     Bv = (W + 1 + max(ws)).bit_length() + 1
     limbsV = ((sumv + 1) * Bv + 29) // 30
+    if min(limbsW, limbsV) > 2000000:
+        return mitm(ws, vs, W, sumv)
     costW = n0 * limbsW
     costV = n0 * limbsV
     swar_est = n0 * (0.2 + min(limbsW, limbsV) * 0.02)
-    if n0 * _estf(ws, W + 1, sumv + 1) * 0.04 < swar_est:
+    estF = min(1 << (n0 // 2), W + 1, sumv + 1)
+    prod = 1
+    from collections import Counter
+    for c in Counter(ws).values():
+        prod *= c + 1
+        if prod >= estF:
+            prod = estF
+            break
+    if n0 * prod * 0.04 < swar_est:
         return mitm(ws, vs, W, sumv)
     if costW <= costV:
         ub = sumv

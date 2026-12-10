@@ -1,9 +1,8 @@
-"""Local-search lower-bound improvement (1-swap, two passes)."""
 from bisect import bisect_right
 
 
 def improve_lb_prepared(items, W, cap_g, val_g, UB):
-    # Build the greedy taken set, then run the 1-swap improvement.
+                                                                  
     taken = bytearray(len(items))
     taken_idx = []
     cap = W

@@ -1,12 +1,7 @@
-"""Binary splitting of identical (w, v) pairs for large cores.
-
-Split out of heavy.py (v7); imported by the dispatch only for
-cores with at least 64 items.
-"""
 
 
 def _bundles(ws, vs, W):
-    # Binary splitting of identical (w, v) pairs; only when it shrinks count.
+                                                                             
     if len(ws) < 64:
         return ws, vs
     from collections import Counter

@@ -1,4 +1,3 @@
-"""SWAR packed-field DP solver (value variant, imported lazily)."""
 
 _val_cache = {}
 
@@ -18,34 +17,18 @@ def swar_val(ws, vs, W, totalv, sumw):
     eget = ecache.get
     Bm1 = B - 1
     dp = INF * rep - INF
-    if len(ws) >= 24 or ((totalv + 1) * B + 29) // 30 >= 200:
-        for w, v in zip(ws, vs):
-            key = (w << 64) | v if v < 18446744073709551616 else (w, v)
-            ent = eget(key)
-            if ent is None:
-                sh = v * B
-                below = INF * ((1 << sh) - 1) // ((1 << B) - 1) if v else 0
-                ent = (sh, w * rep, below)
-                ecache[key] = ent
-            sh, wb, below = ent
-            cand = ((dp << sh) + wb) | below
-            m = ((dp | H) - cand) & H
-            dp = dp ^ ((dp ^ cand) & (m - (m >> Bm1)))
-    else:
-        for w, v in zip(ws, vs):
-            key = (w << 64) | v if v < 18446744073709551616 else (w, v)
-            ent = eget(key)
-            if ent is None:
-                sh = v * B
-                below = INF * ((1 << sh) - 1) // ((1 << B) - 1) if v else 0
-                ent = (sh, w * rep, below)
-                ecache[key] = ent
-            sh, wb, below = ent
-            cand = ((dp << sh) + wb) | below
-            d = (dp | H) - cand
-            m = d & H
-            m -= m >> Bm1
-            dp = (dp ^ ((dp ^ cand) & m)) & keep
+    for w, v in zip(ws, vs):
+        key = (w << 64) | v if v < 18446744073709551616 else (w, v)
+        ent = eget(key)
+        if ent is None:
+            sh = v * B
+            below = INF * ((1 << sh) - 1) // ((1 << B) - 1) if v else 0
+            ent = (sh, w * rep, below)
+            ecache[key] = ent
+        sh, wb, below = ent
+        cand = ((dp << sh) + wb) | below
+        m = ((dp | H) - cand) & H
+        dp = dp ^ ((dp ^ cand) & (m - (m >> Bm1)))
     Wc = W if W < sumw else sumw
     t = (dp | H) - (Wc + 1) * rep
     good = (~t) & H

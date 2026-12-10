@@ -1,9 +1,3 @@
-"""Entry for large cases (n >= 24): filter/reduce, then core solve.
-
-Split out of solver.py (v7) so large inputs that filter or reduce
-down to a trivial case (all-fit, tiny remainder) skip compiling
-the core module entirely.
-"""
 from swar import swar_cap
 
 

@@ -1,23 +1,18 @@
-"""Probing fixing for large cores.
-
-Split out of heavy.py (v7); core.py imports it only after its
-replicated probe gate passes, so other classes skip this code.
-"""
 from bisect import bisect_right
 
 
 def probe_fix(items, pw, pv, b, n, W, LB, UB, ls_ran,
               fixed_w, cap0, cws, cvs, npre, lp_ub):
-    # Probing fixing: exact LP bounds with a core item forced out/in.
-    # Safe with the caller's lb_core wrapper (answer = max(LB, fixed+core)).
+                                                                     
+                                                                            
     cn = len(cws)
     ub_c = lp_ub(cws, cvs, cap0)
     limbs_w = ((cap0 + 1) * (ub_c.bit_length() + 1) + 29) // 30
     if cn * limbs_w <= 120000 or not (ls_ran or (UB - LB) * 20 <= UB):
         return fixed_w, cap0, cws, cvs, 0
-    # Reconstruct core indices by subsequence match (pre within
-    # items[:b], post within items[b+1:]); identical twins are
-    # interchangeable for the probing bounds.
+                                                               
+                                                              
+                                             
     core_idx = []
     j = 0
     for i in range(b):

@@ -1,16 +1,11 @@
-"""Sparse-case reduction: keep only the best items per weight.
-
-Split out of heavy.py (v7) so sparse W-small tests compile only
-the reduction code, not the bundling/probing helpers.
-"""
 
 
 def _reduce(ws, vs, W):
     from heapq import heapreplace, heapify
     if W > 512:
-        # Dict buckets avoid allocating W+1 lists when W is large
-        # but few weights actually occur (measured 1.4x on sparse
-        # W=10000; list buckets win at W<=512).
+                                                                 
+                                                                 
+                                               
         buckets = {}
         base = 0
         for w, v in zip(ws, vs):
