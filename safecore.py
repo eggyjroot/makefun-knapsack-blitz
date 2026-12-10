@@ -282,6 +282,150 @@ def _fix_round(ws, vs, cap0, best):
 
 
 
+def _flip_tables(flips):
+    """LP bound tables for a flip set. flips: list of (w, v, is_add).
+    Returns (DW, DV, MV, MW) breakpoints sorted by DW ascending:
+    G(C) = DV[k] + (C-DW[k])*MV[k]//MW[k] for largest k with
+    DW[k] <= C (fractional flip LP optimum)."""
+    from fractions import Fraction
+    adds = [(w, v) for w, v, a in flips if a]
+    rems = [(w, v) for w, v, a in flips if not a]
+    adds.sort(key=lambda t: Fraction(t[1], t[0]), reverse=True)
+    rems.sort(key=lambda t: Fraction(t[1], t[0]))
+    adens = [Fraction(v, w) for w, v in adds]
+    rdens = [Fraction(v, w) for w, v in rems]
+    AW = [0]
+    AV = [0]
+    for w, v in adds:
+        AW.append(AW[-1] + w)
+        AV.append(AV[-1] + v)
+    RW = [0]
+    RV = [0]
+    for w, v in rems:
+        RW.append(RW[-1] + w)
+        RV.append(RV[-1] + v)
+    dens = sorted(set(adens) | set(rdens), reverse=True)
+    DW = []
+    DV = []
+    MV = []
+    MW = []
+    na = len(adds)
+    adens_asc = adens[::-1]
+    for d in dens:
+        ai = na - bisect_right(adens_asc, d)
+        ri = bisect_left(rdens, d)
+        DW.append(AW[ai] - RW[ri])
+        DV.append(AV[ai] - RV[ri])
+        MV.append(d.numerator)
+        MW.append(d.denominator)
+    DW.append(AW[-1])
+    DV.append(AV[-1])
+    MV.append(0)
+    MW.append(1)
+    return DW, DV, MV, MW
+
+
+def _delta_dp(ws, vs, cap0, best):
+    """Exact core DP over LP-fill flips, core order, flip-LP bound
+    pruning. Returns (optimum or None, best)."""
+    cn = len(ws)
+    cpw, cpv = _prefix(ws, vs)
+    br = bisect_right
+    b = br(cpw, cap0, 1, cn + 1) - 1
+    if b >= cn:
+        return cpv[cn], best
+    base_w = cpw[b]
+    base_v = cpv[b]
+    slack = cap0 - base_w
+    need = best - base_v
+    # core order: expanding from break item
+    order = [b]
+    lo = b
+    hi = b
+    while len(order) < cn:
+        if hi + 1 < cn:
+            hi += 1
+            order.append(hi)
+        if len(order) < cn and lo - 1 >= 0:
+            lo -= 1
+            order.append(lo)
+    fdw = [0] * cn
+    fdv = [0] * cn
+    for i in range(cn):
+        if i < b:
+            fdw[i] = -ws[i]
+            fdv[i] = -vs[i]
+        else:
+            fdw[i] = ws[i]
+            fdv[i] = vs[i]
+    sw = [0]
+    sv = [0]
+    work = 0
+    for step in range(cn):
+        i = order[step]
+        wi = fdw[i]
+        vi = fdv[i]
+        na = len(sw)
+        nsw = []
+        nsv = []
+        ap = nsw.append
+        av = nsv.append
+        maxv = None
+        a = 0
+        bb = 0
+        rem_flips = [(ws[order[t]], vs[order[t]], order[t] >= b)
+                     for t in range(step + 1, cn)]
+        DW, DV, MV, MW = _flip_tables(rem_flips)
+        r_suffix = 0
+        for t in range(step + 1, cn):
+            if order[t] < b:
+                r_suffix += ws[order[t]]
+        k = len(DW) - 1
+        while a < na or bb < na:
+            if a < na and (bb >= na or sw[a] < sw[bb] + wi):
+                w = sw[a]
+                v = sv[a]
+                a += 1
+            elif bb < na and (a >= na or sw[bb] + wi < sw[a]):
+                w = sw[bb] + wi
+                v = sv[bb] + vi
+                bb += 1
+            else:
+                w = sw[a]
+                va = sv[a]
+                vb2 = sv[bb] + vi
+                v = va if va >= vb2 else vb2
+                a += 1
+                bb += 1
+            if maxv is not None and v <= maxv:
+                continue
+            maxv = v
+            if w - r_suffix > slack:
+                continue
+            C = slack - w
+            while k > 0 and DW[k] > C:
+                k -= 1
+            g = DV[k] + ((C - DW[k]) * MV[k]) // MW[k]
+            if v + g <= need:
+                continue
+            ap(w)
+            av(v)
+        sw = nsw
+        sv = nsv
+        work += len(sw)
+        if len(sw) > _DP_CAP or work > _DP_WORK:
+            return None, best
+        if sv:
+            j = br(sw, slack) - 1
+            if j >= 0:
+                cand = base_v + sv[j]
+                if cand > best:
+                    best = cand
+                    need = best - base_v
+    opt = base_v + (sv[-1] if sv else 0)
+    return (opt if opt >= best else best), best
+
+
 def _bnb_seq(ws, vs, cap0, best, budget=300000):
     """Sequential item-order B&B (v9.1 style): suffix LP fill bound,
     greedy completion per node. Returns (best, done)."""
@@ -365,11 +509,25 @@ def solve_safe(cws, cvs, cap0, lb_core):
     # if it does not finish within budget, interval B&B takes over
     best, done = _bnb_seq(ws, vs, cap0, best, budget=300000)
     stack = None
-    if not done:
+    if done:
+        opt = best
+    if opt is None and len(ws) > 300:
+        try:
+            from safecore2 import _delta_dp_np
+            fcap = 10000000 if len(ws) <= 2000 else 1500000
+            opt, best = _delta_dp_np(ws, vs, cap0, best, fcap=fcap)
+        except ImportError:
+            opt = None
+    if opt is None:
+        opt, best = _delta_dp(ws, vs, cap0, best)
+    if opt is None and len(ws) <= 8000:
+        from safecore2 import _expanding_window
+        opt, best = _expanding_window(ws, vs, cap0, best)
+    if opt is None:
         from safecore2 import _bnb
         best, stack = _bnb(ws, vs, cap0, best)
-    if stack is None:
-        opt = best
+        if stack is None:
+            opt = best
     if opt is None:
         from safecore2 import _bnb
         opt, _ = _bnb(ws, vs, cap0, best, budget=1 << 62, stack=stack)

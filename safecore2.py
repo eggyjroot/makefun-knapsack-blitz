@@ -1,7 +1,7 @@
 """Lazy helpers for safecore (imported only when needed)."""
 from bisect import bisect_right
 
-from safecore import _SegMin, _prefix
+from safecore import _SegMin, _prefix, _flip_tables
 
 _NODE_BUDGET = 1500000
 
@@ -440,3 +440,268 @@ def _bnb(ws, vs, cap0, best, budget=_NODE_BUDGET, stack=None,
     return best, None
 
 
+
+
+def _g_tables(flips_dw, flips_dv):
+    """Flip-LP bound G(C) = max sum dv_j x_j s.t. sum dw_j x_j <= C,
+    0<=x<=1, as integer-safe piecewise linear concave function.
+    Returns (C_breaks, dv_breaks, ddw, ddv) numpy int64 arrays."""
+    import numpy as np
+    events = []
+    base_dw = 0
+    base_dv = 0
+    for dw, dv in zip(flips_dw, flips_dv):
+        if dw > 0:
+            if dv > 0:
+                events.append((dv, dw, dw, dv))
+        elif dw < 0:
+            if dv < 0:
+                base_dw += dw
+                base_dv += dv
+                events.append((dv, dw, -dw, -dv))
+            else:
+                base_dw += dw
+                base_dv += dv
+        else:
+            if dv > 0:
+                base_dv += dv
+    events.sort(key=lambda e: e[0] / e[1], reverse=True)
+    C_breaks = [base_dw]
+    dv_breaks = [base_dv]
+    ddw_list = []
+    ddv_list = []
+    cw = base_dw
+    cv = base_dv
+    for rn, rd, ddw, ddv in events:
+        ddw_list.append(ddw)
+        ddv_list.append(ddv)
+        cw += ddw
+        cv += ddv
+        C_breaks.append(cw)
+        dv_breaks.append(cv)
+    return (np.array(C_breaks, dtype=np.int64),
+            np.array(dv_breaks, dtype=np.int64),
+            np.array(ddw_list, dtype=np.int64),
+            np.array(ddv_list, dtype=np.int64))
+
+
+def _frontier_step(DW, DV, dw_i, dv_i, Cb, dvb, ddw, ddv, slack,
+                   need0, fcap):
+    """One delta-DP frontier transition with dominance + G prune."""
+    import numpy as np
+    NDW = DW + dw_i
+    NDV = DV + dv_i
+    F = len(DW)
+    pos_nd = np.searchsorted(DW, NDW, side="left")
+    pos_d = np.searchsorted(NDW, DW, side="right")
+    AW = np.empty(2 * F, dtype=np.int64)
+    AV = np.empty(2 * F, dtype=np.int64)
+    ar = np.arange(F)
+    AW[ar + pos_d] = DW
+    AV[ar + pos_d] = DV
+    AW[ar + pos_nd] = NDW
+    AV[ar + pos_nd] = NDV
+    cm = np.maximum.accumulate(AV)
+    keep = np.empty(len(AV), dtype=bool)
+    keep[0] = True
+    keep[1:] = AV[1:] > cm[:-1]
+    AW = AW[keep]
+    AV = AV[keep]
+    if len(AW) > fcap:
+        return None
+    C = slack - AW
+    k = np.searchsorted(Cb, C, side="right") - 1
+    valid = k >= 0
+    if len(ddw):
+        seg = k < len(ddw)
+        G = dvb[np.clip(k, 0, len(dvb) - 1)].astype(np.float64)
+        kk = np.clip(k, 0, len(ddw) - 1)
+        m = valid & seg
+        G[m] += (ddv[kk[m]].astype(np.float64)
+                 / ddw[kk[m]].astype(np.float64)
+                 * (C[m] - Cb[kk[m]]).astype(np.float64))
+        G[valid & ~seg] = float(dvb[-1])
+        G = np.floor(G).astype(np.int64) + 4096
+    else:
+        G = np.full(len(AW), int(dvb[0]) + 4096, dtype=np.int64)
+    keep2 = valid & (AV + G > need0)
+    return AW[keep2], AV[keep2]
+
+
+def _delta_dp_np(ws, vs, cap0, best, fcap=1500000):
+    """Delta DP vs LP fill, numpy-vectorized. Returns (opt, best):
+    opt None if frontier exceeds fcap."""
+    import numpy as np
+    cn = len(ws)
+    cpw, cpv = _prefix(ws, vs)
+    b = bisect_right(cpw, cap0, 1, cn + 1) - 1
+    fill_v = cpv[b]
+    slack = cap0 - cpw[b]
+    if fill_v > best:
+        best = fill_v
+    need0 = best - fill_v
+    flips_dw = []
+    flips_dv = []
+    for i in range(cn):
+        if i < b:
+            flips_dw.append(-ws[i])
+            flips_dv.append(-vs[i])
+        else:
+            flips_dw.append(ws[i])
+            flips_dv.append(vs[i])
+    order = [b]
+    lo = b
+    hi = b
+    while len(order) < cn:
+        if hi + 1 < cn:
+            hi += 1
+            order.append(hi)
+        if len(order) < cn and lo - 1 >= 0:
+            lo -= 1
+            order.append(lo)
+    DW = np.zeros(1, dtype=np.int64)
+    DV = np.zeros(1, dtype=np.int64)
+    Cb = dvb = ddw = ddv = None
+    for step, oi in enumerate(order):
+        if step % 64 == 0:
+            rem_idx = order[step:]
+            Cb, dvb, ddw, ddv = _g_tables(
+                [flips_dw[i] for i in rem_idx],
+                [flips_dv[i] for i in rem_idx])
+        r = _frontier_step(DW, DV, flips_dw[oi], flips_dv[oi],
+                           Cb, dvb, ddw, ddv, slack, need0, fcap)
+        if r is None:
+            return None, best
+        DW, DV = r
+        if len(DW) == 0:
+            return best, best
+        pos = np.searchsorted(DW, slack, side="right") - 1
+        if pos >= 0 and fill_v + int(DV[pos]) > best:
+            best = fill_v + int(DV[pos])
+            need0 = best - fill_v
+    return best, best
+
+
+def _window_dp(ws, vs, cap0, best, t, work_cap=6000000):
+    """Window DP: exact DP over flips of items within t of the
+    break item; outside-window flips bounded by flip-LP G_out.
+    Returns (bound, best, done): bound is a valid upper bound when
+    done; done=False if work cap hit."""
+    cn = len(ws)
+    cpw, cpv = _prefix(ws, vs)
+    br = bisect_right
+    b = br(cpw, cap0, 1, cn + 1) - 1
+    if b >= cn:
+        return cpv[cn], best, True
+    base_v = cpv[b]
+    slack = cap0 - cpw[b]
+    need = best - base_v
+    lo = max(0, b - t)
+    hi = min(cn, b + t + 1)
+    fdw = []
+    fdv = []
+    for i in range(cn):
+        if i < b:
+            fdw.append(-ws[i])
+            fdv.append(-vs[i])
+        else:
+            fdw.append(ws[i])
+            fdv.append(vs[i])
+    out_flips = [(ws[i], vs[i], i >= b) for i in range(cn)
+                 if i < lo or i >= hi]
+    DWo, DVo, MVo, MWo = _flip_tables(out_flips)
+    all_flips = [(ws[i], vs[i], i >= b) for i in range(cn)]
+    DWa, DVa, MVa, MWa = _flip_tables(all_flips)
+
+    def g_eval(DW, DV, MV, MW, C):
+        k = br(DW, C) - 1
+        if k < 0:
+            return -10**30
+        return DV[k] + ((C - DW[k]) * MV[k]) // MW[k]
+
+    order = [b]
+    l2 = b
+    h2 = b
+    while len(order) < hi - lo:
+        if h2 + 1 < hi:
+            h2 += 1
+            order.append(h2)
+        if len(order) < hi - lo and l2 - 1 >= lo:
+            l2 -= 1
+            order.append(l2)
+    sw = [0]
+    sv = [0]
+    work = 0
+    # suffix min-dw for feasibility prune (window flips only)
+    suf_min = [0] * (len(order) + 1)
+    for s in range(len(order) - 1, -1, -1):
+        suf_min[s] = suf_min[s + 1] + min(0, fdw[order[s]])
+    for step, i in enumerate(order):
+        wi = fdw[i]
+        vi = fdv[i]
+        na = len(sw)
+        nsw = []
+        nsv = []
+        ap = nsw.append
+        av = nsv.append
+        maxv = None
+        a = 0
+        bb = 0
+        r_suf = suf_min[step + 1]
+        while a < na or bb < na:
+            if a < na and (bb >= na or sw[a] < sw[bb] + wi):
+                w = sw[a]
+                v = sv[a]
+                a += 1
+            elif bb < na and (a >= na or sw[bb] + wi < sw[a]):
+                w = sw[bb] + wi
+                v = sv[bb] + vi
+                bb += 1
+            else:
+                w = sw[a]
+                va = sv[a]
+                vb2 = sv[bb] + vi
+                v = va if va >= vb2 else vb2
+                a += 1
+                bb += 1
+            if maxv is not None and v <= maxv:
+                continue
+            maxv = v
+            if w + r_suf > slack:
+                continue
+            if v + g_eval(DWa, DVa, MVa, MWa, slack - w) <= need:
+                continue
+            ap(w)
+            av(v)
+        sw = nsw
+        sv = nsv
+        work += len(sw)
+        if work > work_cap:
+            return None, best, False
+        if sv:
+            j = br(sw, slack) - 1
+            if j >= 0:
+                cand = base_v + sv[j]
+                if cand > best:
+                    best = cand
+                    need = best - base_v
+    bound = base_v
+    for w, v in zip(sw, sv):
+        cand = base_v + v + g_eval(DWo, DVo, MVo, MWo, slack - w)
+        if cand > bound:
+            bound = cand
+    return bound, best, True
+
+
+def _expanding_window(ws, vs, cap0, best):
+    cn = len(ws)
+    t = 32
+    while True:
+        bound, best, done = _window_dp(ws, vs, cap0, best, t)
+        if done and bound is not None and bound <= best:
+            return best, best
+        if not done:
+            return None, best
+        if t >= cn:
+            return bound, best
+        t *= 2
