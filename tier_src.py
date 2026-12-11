@@ -1,6 +1,27 @@
 _SRC = {
 'val': '''_vc = {}
 def f(ws, vs, W, totalv, sumw):
+ if len(ws) >= 64:
+  cnt = {}
+  for w, v in zip(ws, vs):
+   k = (w, v)
+   cnt[k] = cnt.get(k, 0) + 1
+  if len(cnt) < len(ws):
+   nws = []
+   nvs = []
+   for (w, v), c in cnt.items():
+    if c < 3:
+     nws += [w] * c
+     nvs += [v] * c
+    else:
+     j = 1
+     while c:
+      t = j if j < c else c
+      nws.append(w * t)
+      nvs.append(v * t)
+      c -= t
+      j <<= 1
+   ws, vs = nws, nvs
  INF = W + 1
  B = (INF + max(ws)).bit_length() + 1
  ck = (W, totalv, B)
@@ -16,6 +37,8 @@ def f(ws, vs, W, totalv, sumw):
  Bm1 = B - 1
  dp = INF * rep - INF
  for w, v in zip(ws, vs):
+  if v > totalv:
+   continue
   key = (w << 64) | v if v < 18446744073709551616 else (w, v)
   ent = eget(key)
   if ent is None:
@@ -60,10 +83,80 @@ def f(ws, vs, W, totalv, sumw):
   bvs = []
   for w in seen:
    b = buckets[w]
-   bws += [w] * len(b)
-   bvs += b
+   b.sort()
+   L = len(b)
+   i = 0
+   while i < L:
+    j = i + 1
+    while j < L and b[j] == b[i]:
+     j += 1
+    c = j - i
+    v = b[i]
+    if c < 3:
+     bws += [w] * c
+     bvs += [v] * c
+    else:
+     t = 1
+     while c:
+      tt = t if t < c else c
+      bws.append(w * tt)
+      bvs.append(v * tt)
+      c -= tt
+      t <<= 1
+    i = j
   return cap(bws, bvs, W, sum(bvs))
  return cap(ws, vs, W, sumv)
+''',
+'mono': '''def f(ws, vs, W, totalv, sumw):
+ INF = W + 1
+ dp = [INF] * (totalv + 1)
+ dp[0] = 0
+ groups = {}
+ for w, v in zip(ws, vs):
+  if v:
+   groups.setdefault(v, []).append(w)
+ for v, gl in groups.items():
+  gl.sort()
+  P = [0]
+  for w in gl:
+   P.append(P[-1] + w)
+  k = len(gl)
+  ndp = dp[:]
+  lim = INF + P[k] + 1
+  for r in range(v):
+   idxs = list(range(r, totalv + 1, v))
+   L = len(idxs)
+   if not L:
+    continue
+   a = [dp[t] for t in idxs]
+   res = [INF] * L
+   stack = [(0, L - 1, 0, L - 1)]
+   while stack:
+    i_lo, i_hi, s_lo, s_hi = stack.pop()
+    if i_lo > i_hi:
+     continue
+    mid = (i_lo + i_hi) // 2
+    lo = s_lo if s_lo > mid - k else mid - k
+    hi = s_hi if s_hi < mid else mid
+    best = lim
+    bs = lo
+    for s in range(lo, hi + 1):
+     val = a[s] + P[mid - s]
+     if val < best:
+      best = val
+      bs = s
+    res[mid] = best
+    stack.append((i_lo, mid - 1, s_lo, bs))
+    stack.append((mid + 1, i_hi, bs, s_hi))
+   for i, t in enumerate(idxs):
+    if res[i] < ndp[t]:
+     ndp[t] = res[i]
+  dp = ndp
+ ans = 0
+ for t in range(totalv + 1):
+  if dp[t] <= W:
+   ans = t
+ return ans
 ''',
 'subset': '''def f(ws, W):
  bits = 1
@@ -87,7 +180,7 @@ def _frontier(ws, vs, W, VB):
   mx = -1
   subs = [x for x in subs if (v2 := x & mask) > mx and (mx := v2) is not None]
  return subs
-def f(ws, vs, W, totalv):
+def _full(ws, vs, W, totalv):
  VB = totalv.bit_length()
  mask = (1 << VB) - 1
  n = len(ws)
@@ -111,6 +204,64 @@ def f(ws, vs, W, totalv):
   if c > best:
    best = c
  return best
+def f(ws, vs, W, totalv):
+ n = len(ws)
+ if n > 40:
+  return _full(ws, vs, W, totalv)
+ dens = [v / w if w else 1e308 for w, v in zip(ws, vs)]
+ order = sorted(range(n), key=dens.__getitem__, reverse=True)
+ sd = [dens[i] for i in order]
+ if n > 1 and (sd[-1] <= 0 or max(sd[k + 1] / sd[k] for k in range(n - 1)) > 1.0 - 1e-12):
+  for k in range(1, n):
+   j = k
+   while j > 0 and vs[order[j]] * ws[order[j - 1]] > vs[order[j - 1]] * ws[order[j]]:
+    order[j - 1], order[j] = order[j], order[j - 1]
+    j -= 1
+ sw = [ws[i] for i in order]
+ sv = [vs[i] for i in order]
+ pw = [0] * (n + 1)
+ pv = [0] * (n + 1)
+ for i in range(n):
+  pw[i + 1] = pw[i] + sw[i]
+  pv[i + 1] = pv[i] + sv[i]
+ b = _br(pw, W) - 1
+ if b >= n:
+  return pv[n]
+ wb = sw[b]
+ vb = sv[b]
+ slack = W - pw[b]
+ ub = (pv[b] * wb + vb * slack) // wb
+ lb = pv[b]
+ rem = slack
+ for k in range(b + 1, n):
+  if sw[k] <= rem:
+   rem -= sw[k]
+   lb += sv[k]
+ if wb <= W and vb > lb:
+  lb = vb
+ if lb >= ub:
+  return lb
+ gap_num = pv[b] * wb + vb * slack - lb * wb
+ cws = []
+ cvs = []
+ fw = 0
+ fv = 0
+ for i in range(b):
+  if sv[i] * wb - sw[i] * vb <= gap_num:
+   cws.append(sw[i])
+   cvs.append(sv[i])
+  else:
+   fw += sw[i]
+   fv += sv[i]
+ cws.append(wb)
+ cvs.append(vb)
+ for i in range(b + 1, n):
+  if sw[i] * vb - sv[i] * wb <= gap_num:
+   cws.append(sw[i])
+   cvs.append(sv[i])
+ if len(cws) > 22:
+  return _full(ws, vs, W, totalv)
+ return fv + _full(cws, cvs, W - fw, sum(cvs))
 ''',
 'bnb': '''from _bisect import bisect_right
 def f(ws, vs, W, lb, node_cap=300000):

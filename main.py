@@ -1,62 +1,36 @@
 import os,sys
 sys.dont_write_bytecode=1
-_LZ="""
-def _frontier(ws,vs,W,VB):
- mask=(1<<VB)-1;lim=(W+1)<<VB;subs=[0]
- for w,v in zip(ws,vs):
-  d=(w<<VB)|v
-  subs+=[s+d for s in subs]
-  subs.sort()
-  mx=-1
-  subs=[x for x in subs if x<lim and (v2:=x&mask)>mx and (mx:=v2) is not None]
- return subs
+_cc={}
+def _cap(ws,vs,W,ub):
+ B=ub.bit_length()+1;ck=(W<<7)|B if B<128 else(W,B);c=_cc.get(ck)
+ if c is None:
+  s=(W+1)*B;r=(1<<s)//((1<<B)-1);c=(r,r<<(B-1),(1<<s)-1,{},{});_cc[ck]=c
+  if len(_cc)>4096:del _cc[ck]
+ r,H,kp,wc,ac=c;Bm=B-1;dp=0
+ if (W+1)*B<=8192:
+  for w,v in zip(ws,vs):
+   if w<=W and v:
+    sh=w*B;cd=(dp<<sh)+((v*r)&(kp^((1<<sh)-1)));m=(cd+H-dp)&H;dp^=(dp^cd)&(m-(m>>Bm))
+ else:
+  for w,v in zip(ws,vs):
+   if w<=W and v:
+    k=(w<<64)|v if v<18446744073709551616 else(w,v)
+    try:sh,ad=ac[k]
+    except KeyError:
+     sh=w*B;m2=wc.get(w)
+     if m2 is None:m2=kp^((1<<sh)-1);wc[w]=m2
+     ad=(v*r)&m2;ac[k]=(sh,ad)
+    cd=(dp<<sh)+ad;m=(cd+H-dp)&H;dp^=(dp^cd)&(m-(m>>Bm))
+ return(dp>>(W*B))&((1<<B)-1)
+swar_cap=_cap
 def _enum(ws,vs,W):
  subs=[(0,0)]
  for w,v in zip(ws,vs):
-  if v>0 or w<0:subs+=[(x+w,y+v) for x,y in subs]
- return max(y for x,y in subs if x<=W)
-def _mitm(ws,vs,W):
- n=len(ws);sv=sum(vs);VB=sv.bit_length();mask=(1<<VB)-1
- order=sorted(range(n),key=ws.__getitem__,reverse=True)
- rs=[v/w for w,v in zip(ws,vs)]
- if max(rs)<min(rs)*1.5:ia=order[:n//2];ib=order[n//2:]
- else:ia=order[0::2];ib=order[1::2]
- B=_frontier([ws[i] for i in ib],[vs[i] for i in ib],W,VB)
- A=_frontier([ws[i] for i in ia],[vs[i] for i in ia],W,VB)
- best=0;j=len(B)-1
- for x in A:
-  lim=(W-(x>>VB)+1)<<VB
-  while B[j]>=lim:j-=1
-  c=(x&mask)+(B[j]&mask)
-  if c>best:best=c
- return best
-"""
-_lz=None
-_cc={}
-def _cap(ws,vs,W,ub):
- B=ub.bit_length()+1
- ck=(W<<7)|B if B<128 else (W,B)
- c=_cc.get(ck)
- if c is None:
-  r=(1<<((W+1)*B))//((1<<B)-1)
-  c=(r,r<<(B-1),(1<<((W+1)*B))-1,{},{})
-  if len(_cc)<4096:_cc[ck]=c
- r,H,kp,wc,ac=c;g=ac.get;Bm=B-1;dp=0;sm=(W+1)*B<=8192
- for w,v in zip(ws,vs):
-  k=(w<<64)|v if v<18446744073709551616 else (w,v)
-  e=g(k)
-  if e is None:
-   sh=w*B
-   if sm:e=(sh,(v*r)&(kp^((1<<sh)-1)))
-   else:
-    m2=wc.get(w)
-    if m2 is None:m2=kp^((1<<sh)-1);wc[w]=m2
-    e=(sh,(v*r)&m2)
-   ac[k]=e
-  sh,ad=e;cd=(dp<<sh)+ad;m=(cd+H-dp)&H;dp^=(dp^cd)&(m-(m>>Bm))
- return (dp>>(W*B))&((1<<B)-1)
-swar_cap=_cap
-
+  if v and w<=W:subs+=[(x+w,y+v) for x,y in subs if x+w<=W]
+ return max(y for x,y in subs)
+_mitm=None
+_smallw=None
+_tier=None
 _lz2=None
 def _strong_try(fw,fv,W):
  global _lz2
@@ -65,56 +39,67 @@ def _strong_try(fw,fv,W):
  if _lz2 is None:
   import strong as _st;_lz2=_st
  return _lz2._try(fw,fv,W)
-
-_tier=None
 def solve_case(ws,vs,W):
- global _lz,_tier
- n=len(ws)
- if n==0:return 0
- mnw=min(ws)
- if n<=6 and mnw<0:
-  if _lz is None:_lz={};exec(compile(_LZ,'lz','exec'),_lz)
-  return _lz['_enum'](ws,vs,W)
- sw=sum(ws)
- if sw<=W and mnw>=0:
-  return sum(vs) if min(vs)>=0 else sum(v for v in vs if v>0)
- if mnw>0:
-  base=0
-  if max(ws)<=W and min(vs)>0:fw=ws;fv=vs;sv=sum(vs)
-  else:
-   fw=[];fv=[];sw=0;sv=0
+ n=len(ws);sw=sum(ws)
+ if sw<=W:return sum(vs)
+ if n<=12:
+  sv=sum(vs);B=sv.bit_length()+1
+  if n<=5 or(n<=9 and W<=24)or(n==6 and B>=16):return _enum(ws,vs,W)
+  if n*(W+1)*B<=3600000:return _cap(ws,vs,W,sv)
+ if n<=48:
+  base=0;fw=None
+  if ws and min(ws)>0 and min(vs)>0:
+   sw=sum(ws);sv=sum(vs)
+   if sw<=W:return sv
+   if max(ws)<=W:fw=ws;fv=vs
+  if fw is None:
+   fw=[];fv=[];sw=0;sv=0;fa=fw.append;fb=fv.append
    for w,v in zip(ws,vs):
-    if w<=W and v>0:fw.append(w);fv.append(v);sw+=w;sv+=v
+    if w==0:
+     if v>0:base+=v
+    elif w<=W and v>0:fa(w);fb(v);sw+=w;sv+=v
+   if not fw:return base
+   if sw<=W:return base+sv
+ elif min(ws)>0:
+  base=0
+  if max(ws)<=W and min(vs)>=0:fw=ws;fv=vs;sv=None
+  else:
+   fw=[];fv=[];sw=0;sv=0;fa=fw.append;fb=fv.append
+   for w,v in zip(ws,vs):
+    if w<=W and v>0:fa(w);fb(v);sw+=w;sv+=v
    if not fw:return 0
    if sw<=W:return sv
  else:
-  if mnw<0 and n<=20:
-   if _lz is None:_lz={};exec(compile(_LZ,'lz','exec'),_lz)
-   return _lz['_enum'](ws,vs,W)
-  base=0
-  if mnw<0:
-   for w,v in zip(ws,vs):
-    if w<0 and v>0:base+=v;W-=w
-  fw=[];fv=[];sw=0;sv=0
+  base=0;fw=[];fv=[];fa=fw.append;fb=fv.append
   for w,v in zip(ws,vs):
-   if v>0:
-    if w==0:base+=v
-    elif 0<w<=W:fw.append(w);fv.append(v);sw+=w;sv+=v
+   if w==0:
+    if v>0:base+=v
+   elif 0<w<=W and v>0:fa(w);fb(v)
   if not fw:return base
+  sv=sum(fv);sw=sum(fw)
   if sw<=W:return base+sv
  m=len(fw)
  if m>=200 and W>50000:
   r=_strong_try(fw,fv,W)
   if r is not None:return base+r
+ if W<=160 and m>30 and min(fw)>0:
+  global _smallw
+  if _smallw is None:
+   d=__file__.rsplit('/',1)[0] if '/' in __file__ else '.'
+   g={}
+   exec(compile(open(d+'/smallw.py','rb').read(),'smallw','exec'),g);_smallw=g['_smallw']
+  return base+_smallw(fw,fv,W,_cap)
+ if sv is None:sv=sum(fv)
  B=sv.bit_length()+1
  if m*(W+1)*B<=(3600000 if m<=30 else 120000):return base+_cap(fw,fv,W,sv)
- if m<=10:
-  subs=[(0,0)]
-  for w,v in zip(fw,fv):subs+=[(x+w,y+v) for x,y in subs if x+w<=W]
-  return base+max(y for x,y in subs)
+ if m<=10:return base+_enum(fw,fv,W)
  if m<=30:
-  if _lz is None:_lz={};exec(compile(_LZ,'lz','exec'),_lz)
-  return base+_lz['_mitm'](fw,fv,W)
+  global _mitm
+  if _mitm is None:
+   d=__file__.rsplit('/',1)[0] if '/' in __file__ else '.'
+   exec(compile(open(d+'/mitmsrc.py','rb').read(),'mitm','exec'),globals())
+  return base+_mitm(fw,fv,W)
+ global _tier
  if _tier is None:
   d=__file__.rsplit('/',1)[0] if '/' in __file__ else '.'
   g={'__file__':d+'/tier.py'}
